@@ -21,14 +21,61 @@ import urllib.error
 import webbrowser
 from tkinter import ttk, messagebox
 
-VERSION = "1.1.0"
+import live
+
+MOTEURS = os.path.join(os.environ.get("LOCALAPPDATA", ""), "PlumeIA", "moteurs")
+
+
+def install_lt():
+    """1er lancement : telecharge Java portable + LanguageTool (~300 Mo) dans %LOCALAPPDATA%\\PlumeIA\\moteurs."""
+    import zipfile
+    os.makedirs(MOTEURS, exist_ok=True)
+    for name, url in (("jre", "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"),
+                      ("lt", "https://languagetool.org/download/LanguageTool-stable.zip")):
+        z = os.path.join(MOTEURS, name + ".zip")
+        req = urllib.request.Request(url, headers={"User-Agent": "PlumeIA"})
+        with urllib.request.urlopen(req, timeout=600) as r, open(z, "wb") as f:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(os.path.join(MOTEURS, name))
+        os.remove(z)
+
+
+def start_local_engines():
+    """Lance LanguageTool (correction) et Ollama (reformulation) en local, invisibles."""
+    import glob
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8081/v2/languages", timeout=1)
+    except Exception:
+        if not glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")):
+            install_lt()
+        java = (glob.glob(os.path.join(MOTEURS, "jre", "*", "bin", "javaw.exe")) or [None])[0]
+        jar = (glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")) or [None])[0]
+        if java and jar:
+            subprocess.Popen([java, "-Xmx700m", "-cp", jar, "org.languagetool.server.HTTPServer",
+                              "--port", "8081"], cwd=os.path.dirname(jar), creationflags=0x08000000)
+    try:
+        urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1)
+    except Exception:
+        exe = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+        if os.path.exists(exe):
+            subprocess.Popen([exe, "serve"], creationflags=0x08000000)
+
+VERSION = "2.0.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 CFG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "PlumeIA")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 
 DEFAULT_CFG = {
-    "provider": "claude_compte",    # claude_compte | gemini | anthropic | openai
+    "provider": "local",            # local (gratuit, sur le PC) | claude_compte | gemini | anthropic | openai
+    "live": True,                   # correction en direct pendant la frappe
+    "live_delay": 0.9,
+    "langue": "fr",
+    "mots_ignores": [],
+    "apps_exclues": ["keepass.exe", "1password.exe", "bitwarden.exe", "windowsterminal.exe", "cmd.exe", "powershell.exe"],
+    "ollama_model": "qwen2.5:3b",
     "api_key": "",
     "model": "",                    # vide = modele par defaut du fournisseur
     "hotkey_correct": "ctrl+alt+K",
@@ -42,6 +89,7 @@ DEFAULT_CFG = {
 }
 
 DEFAULT_MODELS = {
+    "local": "",
     "claude_compte": "haiku",
     "gemini": "gemini-2.5-flash",
     "anthropic": "claude-haiku-4-5",
@@ -57,6 +105,8 @@ def load_cfg():
             cfg.update(json.load(f))
     except Exception:
         pass
+    if cfg.get("cfg_version", 0) < 2:  # v2 : moteur local gratuit par defaut
+        cfg["provider"], cfg["cfg_version"], cfg["live"] = "local", 2, True
     return cfg
 
 
@@ -142,6 +192,14 @@ def ask_ai(mode, text, cfg):
     prov = cfg.get("provider", "gemini")
     key = cfg.get("api_key", "").strip()
     model = cfg.get("model", "").strip() or DEFAULT_MODELS[prov]
+    if prov == "local":
+        if mode == "correct":
+            return live.lt_correct(text, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
+        d = _post("http://127.0.0.1:11434/api/chat", {},
+                  {"model": cfg.get("ollama_model", "qwen2.5:3b"), "stream": False,
+                   "options": {"temperature": 0.4},
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}, timeout=120)
+        return d["message"]["content"].strip() + text[len(text.rstrip()):]
     if prov == "claude_compte":
         os.makedirs(CFG_DIR, exist_ok=True)
         return ask_claude_account(system, user, model) + text[len(text.rstrip()):]
@@ -328,12 +386,15 @@ class Engine:
 # ---------------------------------------------------------------- hotkeys (thread dedie)
 
 class Hotkeys(threading.Thread):
-    def __init__(self, bindings, on_fire):
+    def __init__(self, bindings, on_fire, live_obj=None):
         super().__init__(daemon=True)
+        self.live = live_obj
         self.bindings, self.on_fire, self.tid, self.failed = bindings, on_fire, None, []
 
     def run(self):
         self.tid = kernel32.GetCurrentThreadId()
+        if self.live:
+            self.live.install()
         names = list(self.bindings)
         for i, name in enumerate(names, 1):
             mods, vk = parse_hotkey(self.bindings[name])
@@ -417,6 +478,8 @@ class App:
         self.root.withdraw()
         self.q = queue.Queue()
         self.engine = Engine(self)
+        threading.Thread(target=start_local_engines, daemon=True).start()
+        self.live = live.LiveCorrector(lambda: self.cfg, lambda m: self.toast(m))
         self.hk = None
         self.toast_win = None
         self.start_hotkeys()
@@ -428,10 +491,10 @@ class App:
             except Exception:
                 pass
         self.root.after(100, self.poll)
-        if self.cfg.get("provider") != "claude_compte" and not self.cfg.get("api_key"):
+        if self.cfg.get("provider") not in ("local", "claude_compte") and not self.cfg.get("api_key"):
             self.root.after(300, self.open_settings)
         else:
-            self.toast(f"Plume IA actif — {self.cfg['hotkey_correct']} corriger, {self.cfg['hotkey_rephrase']} reformuler")
+            self.toast("Plume IA actif — correction en direct pendant la frappe (Ctrl+Alt+L pause), Ctrl+Alt+J reformuler")
         if self.cfg.get("check_updates"):
             threading.Thread(target=check_update, args=(self,), daemon=True).start()
 
@@ -441,8 +504,8 @@ class App:
             self.hk.stop()
             time.sleep(0.1)
         b = {"correct": self.cfg["hotkey_correct"], "rephrase": self.cfg["hotkey_rephrase"],
-             "settings": self.cfg["hotkey_settings"]}
-        self.hk = Hotkeys(b, lambda n: self.q.put(("hk", n)))
+             "settings": self.cfg["hotkey_settings"], "toggle": self.cfg.get("hotkey_toggle", "ctrl+alt+L")}
+        self.hk = Hotkeys(b, lambda n: self.q.put(("hk", n)), self.live)
         self.hk.start()
         time.sleep(0.15)
         if self.hk.failed:
@@ -455,6 +518,8 @@ class App:
                 if kind == "hk":
                     if val == "settings":
                         self.open_settings()
+                    elif val == "toggle":
+                        self.toggle_live()
                     else:
                         self.engine.run(val)
                 elif kind == "toast":
@@ -464,6 +529,10 @@ class App:
         except queue.Empty:
             pass
         self.root.after(50, self.poll)
+
+    def toggle_live(self):
+        self.live.enabled = not self.live.enabled
+        self.toast("Correction en direct : " + ("ACTIVEE" if self.live.enabled else "en pause"))
 
     # -- toast
     def toast(self, msg, error=False, sticky=False):
@@ -507,6 +576,8 @@ class App:
         call = lambda f: (lambda *a: self.q.put(("call", f)))
         menu = pystray.Menu(
             pystray.MenuItem(f"{APP} v{VERSION}", None, enabled=False),
+            pystray.MenuItem("Correction en direct (Ctrl+Alt+L)", call(self.toggle_live),
+                             checked=lambda i: self.live.enabled),
             pystray.MenuItem("Parametres", call(self.open_settings), default=True),
             pystray.MenuItem("Verifier les mises a jour",
                              lambda *a: threading.Thread(target=check_update, args=(self, True), daemon=True).start()),
@@ -548,7 +619,7 @@ class App:
             r += 1
 
         prov = tk.StringVar(value=c["provider"])
-        row("Fournisseur IA", ttk.Combobox(f, textvariable=prov, values=["claude_compte", "gemini", "anthropic", "openai"], state="readonly"))
+        row("Fournisseur IA", ttk.Combobox(f, textvariable=prov, values=["local", "claude_compte", "gemini", "anthropic", "openai"], state="readonly"))
         st = ttk.Label(f, text="Compte Claude : verification...")
         def refresh():
             s = claude_status()

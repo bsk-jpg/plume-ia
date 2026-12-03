@@ -1,6 +1,6 @@
 # Plume IA
 
-Corrige ou reformule **avec ton ton** le texte selectionne, dans n'importe quelle appli Windows (Opera, Chrome, Outlook, Teams, WhatsApp, Word...).
+**Corrige en direct pendant que tu tapes** (LanguageTool local, gratuit, rien ne sort du PC) et reformule **avec ton ton** le texte selectionne, dans n'importe quelle appli Windows (Opera, Chrome, Outlook, Teams, WhatsApp, Word...).
 
 | Raccourci | Action |
 |---|---|
