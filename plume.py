@@ -15,7 +15,7 @@ import webbrowser
 
 import live
 
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
@@ -142,7 +142,7 @@ def start_local_engines():
 
 def _post(url, headers, body, timeout=60):
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json", **headers})
+                                 headers={"Content-Type": "application/json", "User-Agent": "PlumeIA/" + VERSION, **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
