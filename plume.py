@@ -62,7 +62,7 @@ def start_local_engines():
         if os.path.exists(exe):
             subprocess.Popen([exe, "serve"], creationflags=0x08000000)
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 CFG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "PlumeIA")
@@ -199,7 +199,12 @@ def ask_ai(mode, text, cfg):
                   {"model": cfg.get("ollama_model", "qwen2.5:3b"), "stream": False,
                    "options": {"temperature": 0.4},
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}, timeout=120)
-        return d["message"]["content"].strip() + text[len(text.rstrip()):]
+        out = d["message"]["content"].strip()
+        try:
+            out = live.lt_correct(out, cfg.get("langue", "fr"))  # filet : l'IA locale laisse passer des fautes
+        except Exception:
+            pass
+        return out + text[len(text.rstrip()):]
     if prov == "claude_compte":
         os.makedirs(CFG_DIR, exist_ok=True)
         return ask_claude_account(system, user, model) + text[len(text.rstrip()):]
