@@ -51,6 +51,10 @@
   .hint{color:var(--mut);font-size:12px;margin-top:4px}
   .empty{color:var(--mut);padding:8px 0}
   .banner{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 16px;margin-bottom:16px;display:none}
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
+  .seg button{all:unset;padding:7px 12px;cursor:pointer;border-left:1px solid var(--line);font-size:13px}
+  .seg button:first-child{border-left:0}
+  .seg button.on{background:var(--txt);color:#fff}
   section{display:none}section.on{display:block}
 </style>
 </head>
@@ -75,6 +79,12 @@
       <div class="card row">
         <div><div class="big" id="liveTitle">Correction en direct</div><div class="hint" id="liveSub"></div></div>
         <div class="switch" id="sw"></div>
+      </div>
+      <div class="card row">
+        <div><div class="big">Langue de correction</div><div class="hint">Automatique = Plume reconnaît seul si tu écris en français ou en anglais.</div></div>
+        <div class="seg" id="lang">
+          <button data-l="fr">Français</button><button data-l="en-US">English (US)</button><button data-l="en-GB">English (UK)</button><button data-l="auto">Automatique</button>
+        </div>
       </div>
       <div class="grid3">
         <div class="card stat"><div class="k">Correcteur</div><div class="v" id="lt">—</div><div class="hint" id="ltms"></div></div>
@@ -165,6 +175,7 @@ async function refresh(){
   const s=await pywebview.api.state();
   $('ver').textContent='Version '+s.version;$('ver2').textContent=s.version;
   $('sw').classList.toggle('on',s.live);
+  document.querySelectorAll('#lang button').forEach(b=>b.classList.toggle('on',b.dataset.l===s.langue));
   $('liveSub').textContent=s.live?'Active — corrige pendant que tu tapes':'En pause';
   $('lt').innerHTML=label(s.lt);$('ia').innerHTML=label(s.ia);
   $('ltms').textContent=s.lt_ms!=null?`Vérifie une phrase en ${s.lt_ms} ms`:'Hors ligne, gratuit';
@@ -172,6 +183,7 @@ async function refresh(){
   hist($('hist1'),s.history,5);hist($('hist2'),s.history,30);
   if(s.update){$('maj').style.display='block';$('majv').textContent=s.update}
 }
+document.querySelectorAll('#lang button').forEach(b=>b.onclick=async()=>{await pywebview.api.set_lang(b.dataset.l);refresh()});
 $('sw').onclick=async()=>{await pywebview.api.toggle_live();refresh()};
 async function act(m){
   const t=$('txt').value;if(!t.trim())return;

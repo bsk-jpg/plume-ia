@@ -80,7 +80,10 @@ SKIP_RULES = {"FRENCH_WHITESPACE", "WHITESPACE_RULE", "UPPERCASE_SENTENCE_START"
 
 
 def lt_check(text, lang="fr", timeout=8):
-    data = urllib.parse.urlencode({"text": text, "language": lang, "level": "default"}).encode()
+    q = {"text": text, "language": lang, "level": "default"}
+    if lang == "auto":
+        q["preferredVariants"] = "en-US"
+    data = urllib.parse.urlencode(q).encode()
     with urllib.request.urlopen(urllib.request.Request(LT_URL, data=data), timeout=timeout) as r:
         return json.loads(r.read())["matches"]
 

@@ -15,7 +15,7 @@ import webbrowser
 
 import live
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
@@ -362,7 +362,7 @@ class Api:
 
     def state(self):
         a = self._app
-        return {"version": VERSION, "live": a.live.enabled, "lt": STATE["lt"], "lt_ms": STATE["lt_ms"],
+        return {"version": VERSION, "live": a.live.enabled, "langue": a.cfg.get("langue", "fr"), "lt": STATE["lt"], "lt_ms": STATE["lt_ms"],
                 "ia": STATE["ia"], "history": a.history[-30:][::-1], "count": a.count, "update": a.update_available,
                 "busy": a.busy_msg}
 
@@ -384,6 +384,11 @@ class Api:
         except Exception:
             pass
         return True
+
+    def set_lang(self, lang):
+        self._app.cfg["langue"] = lang
+        save_cfg(self._app.cfg)
+        return lang
 
     def toggle_live(self):
         self._app.toggle_live()
