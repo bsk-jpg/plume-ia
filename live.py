@@ -132,8 +132,9 @@ WORD_END = set(" .,;:!?)\n")
 
 
 class LiveCorrector:
-    def __init__(self, get_cfg, notify):
+    def __init__(self, get_cfg, notify, corrector=None):
         self.get_cfg, self.notify = get_cfg, notify
+        self.corrector = corrector  # f(texte, appli, titre_fenetre) -> texte corrige
         self.buf = ""
         self.gen = 0
         self.last_key = 0.0
@@ -224,12 +225,16 @@ class LiveCorrector:
             if idle < cfg.get("live_delay", 0.7) or len(buf.strip()) < 3 or not buf or buf[-1] not in WORD_END:
                 continue
             try:
+                app, title = self._context()
                 if self._excluded(cfg):
                     with self.lock:
                         if self.gen == gen:
                             self.buf = ""
                     continue
-                fixed = lt_correct(buf, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
+                if self.corrector:
+                    fixed = self.corrector(buf, app, title)
+                else:
+                    fixed = lt_correct(buf, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
             except Exception:
                 continue
             with self.lock:
@@ -249,6 +254,25 @@ class LiveCorrector:
                 self.gen += 1
                 self.last_key = time.time() + 3600
             self.notify(buf, fixed)
+
+    def _context(self):
+        fg = user32.GetForegroundWindow()
+        b = ctypes.create_unicode_buffer(300)
+        user32.GetWindowTextW(fg, b, 300)
+        return self._procname(), b.value
+
+    def _procname(self):
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        h = kernel32.OpenProcess(0x1000, False, pid.value)
+        name = ""
+        if h:
+            b = ctypes.create_unicode_buffer(260)
+            sz = wt.DWORD(260)
+            if kernel32.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(sz)):
+                name = os.path.basename(b.value).lower()
+            kernel32.CloseHandle(h)
+        return name
 
     def _excluded(self, cfg):
         pid = wt.DWORD()

@@ -88,7 +88,7 @@
       </div>
       <div class="grid3">
         <div class="card stat"><div class="k">Correcteur</div><div class="v" id="lt">—</div><div class="hint" id="ltms"></div></div>
-        <div class="card stat"><div class="k">IA de reformulation</div><div class="v" id="ia">—</div><div class="hint">Tourne sur ton PC, gratuit</div></div>
+        <div class="card stat"><div class="k">IA de reformulation</div><div class="v" id="ia">—</div><div class="hint" id="iahint">Tourne sur ton PC, gratuit</div></div>
         <div class="card stat"><div class="k">Corrections (session)</div><div class="v" id="cnt">0</div><div class="hint" id="busy">&nbsp;</div></div>
       </div>
       <div class="card">
@@ -139,9 +139,14 @@
         <input type="text" id="mots_ignores" placeholder="Exaco, Pennylane, Claris...">
         <label class="f">Applis exclues (nom du programme)</label>
         <input type="text" id="apps_exclues">
-        <label class="f">IA en ligne pour reformuler (optionnel, plus rapide)</label>
-        <input type="password" id="api_key" placeholder="Clé Gemini (laisser vide = IA locale gratuite)">
-        <div class="hint">Vide = tout reste sur ton PC. Avec une clé Gemini, la reformulation passe en moins d'une seconde, mais le texte part chez Google.</div>
+        <label class="f">Correction intelligente (comprend le sens de la phrase)</label>
+        <select id="provider" style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">
+          <option value="groq">Groq — gratuit, le plus rapide (recommandé)</option>
+          <option value="gemini">Google Gemini — gratuit</option>
+          <option value="local">Aucune — correcteur local seul (ne comprend pas le sens)</option>
+        </select>
+        <input type="password" id="api_key" style="margin-top:8px" placeholder="Clé gratuite (console.groq.com/keys ou aistudio.google.com/apikey)">
+        <div class="hint">L'IA lit la phrase entière et l'appli où tu écris (met/mais, et/est, a/à…). Le texte corrigé passe par Groq ou Google ; mets dans « Applis exclues » celles où rien ne doit sortir.</div>
         <label class="f" style="font-weight:400"><input type="checkbox" id="autostart"> Lancer Plume au démarrage de Windows</label>
         <div class="btns"><button class="btn pri" onclick="saveCfg()">Enregistrer</button><span class="meta" id="savemeta"></span></div>
       </div>
@@ -179,7 +184,9 @@ async function refresh(){
   $('liveSub').textContent=s.live?'Active — corrige pendant que tu tapes':'En pause';
   $('lt').innerHTML=label(s.lt);$('ia').innerHTML=label(s.ia);
   $('ltms').textContent=s.lt_ms!=null?`Vérifie une phrase en ${s.lt_ms} ms`:'Hors ligne, gratuit';
-  $('cnt').textContent=s.count;$('busy').textContent=s.busy||'\u00a0';
+  $('cnt').textContent=s.count;
+  if(s.provider==='local'){$('lt').closest('.card').querySelector('.k').textContent='Correcteur (sans IA)'}
+  else{$('lt').closest('.card').querySelector('.k').textContent='Correction IA : '+s.provider}$('busy').textContent=s.busy||'\u00a0';
   hist($('hist1'),s.history,5);hist($('hist2'),s.history,30);
   if(s.update){$('maj').style.display='block';$('majv').textContent=s.update}
 }
@@ -197,14 +204,14 @@ async function loadCfg(){
   const c=await pywebview.api.get_cfg();
   $('ton').value=c.ton;$('exemples').value=c.exemples;$('live_delay').value=c.live_delay;
   $('mots_ignores').value=(c.mots_ignores||[]).join(', ');$('apps_exclues').value=(c.apps_exclues||[]).join(', ');
-  $('api_key').value=c.api_key;$('autostart').checked=c.autostart;
+  $('api_key').value=c.api_key;$('provider').value=c.provider||'local';$('autostart').checked=c.autostart;
 }
 async function saveCfg(){
   const list=v=>v.split(',').map(x=>x.trim()).filter(Boolean);
   const k=$('api_key').value.trim();
   await pywebview.api.save_cfg({ton:$('ton').value,exemples:$('exemples').value,live_delay:$('live_delay').value,
     mots_ignores:list($('mots_ignores').value),apps_exclues:list($('apps_exclues').value),
-    api_key:k,provider:k?'gemini':'local',autostart:$('autostart').checked});
+    api_key:k,provider:$('provider').value,autostart:$('autostart').checked});
   $('savemeta').textContent='Enregistré';setTimeout(()=>$('savemeta').textContent='',2000);
 }
 window.addEventListener('pywebviewready',()=>{loadCfg();refresh();setInterval(refresh,1000)});

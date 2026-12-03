@@ -15,7 +15,7 @@ import webbrowser
 
 import live
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
@@ -25,7 +25,7 @@ MOTEURS = os.path.join(LOCAL, "PlumeIA", "moteurs")
 NOWIN = 0x08000000
 
 DEFAULT_CFG = {
-    "provider": "local",          # local | gemini
+    "provider": "local",          # local | groq | gemini  (correction intelligente du sens)
     "api_key": "",
     "ollama_model": "qwen2.5:3b",
     "live": True,
@@ -159,13 +159,54 @@ def rephrase_prompt(cfg):
     return p
 
 
+CORRECT_SYS = (
+    "Tu es un correcteur integre au clavier. On te donne le texte que l'utilisateur est en train de taper et "
+    "l'application ou il ecrit. Corrige TOUTES les fautes en comprenant le sens global : orthographe, accords, "
+    "conjugaison, homophones (met/mais, et/est, a/a, ou/ou, ce/se, ces/ses, sa/ca, on/ont, son/sont, quel/qu'elle), "
+    "ponctuation, majuscules, abreviations SMS (tjr->toujours, pk->pourquoi, stp->s'il te plait, qd->quand). "
+    "NE reformule PAS, NE change PAS les mots justes, le style, le registre ni l'ordre. "
+    "Le texte peut etre coupe au milieu d'une phrase : ne termine pas la phrase, n'ajoute rien a la fin. "
+    "Garde exactement les retours a la ligne et la langue (francais ou anglais). "
+    "Reponds UNIQUEMENT avec le texte corrige, sans guillemets ni commentaire.")
+
+
+def ai_correct(text, app, title, cfg):
+    """Correction du sens par une IA rapide (Groq / Gemini). Repli : correcteur local."""
+    user = f"Application : {app} - {title[:80]}\nTexte :\n{text}"
+    prov, key = cfg.get("provider"), cfg.get("api_key", "").strip()
+    if prov == "groq" and key:
+        d = _post("https://api.groq.com/openai/v1/chat/completions", {"Authorization": "Bearer " + key},
+                  {"model": cfg.get("groq_model", "llama-3.3-70b-versatile"), "temperature": 0,
+                   "messages": [{"role": "system", "content": CORRECT_SYS}, {"role": "user", "content": user}]},
+                  timeout=8)
+        out = d["choices"][0]["message"]["content"]
+    elif prov == "gemini" and key:
+        d = _post("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+                  {"x-goog-api-key": key},
+                  {"system_instruction": {"parts": [{"text": CORRECT_SYS}]},
+                   "contents": [{"role": "user", "parts": [{"text": user}]}],
+                   "generationConfig": {"temperature": 0}}, timeout=8)
+        out = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
+    else:
+        return correct(text, cfg)
+    out = out.strip().strip('"«»')
+    if not out or len(out) > len(text) * 1.6 + 20:  # garde-fou : l'IA a invente
+        return correct(text, cfg)
+    return out + text[len(text.rstrip()):]
+
+
 def correct(text, cfg):
     return live.lt_correct(text, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
 
 
 def rephrase(text, cfg):
     system = rephrase_prompt(cfg)
-    if cfg.get("provider") == "gemini" and cfg.get("api_key"):
+    if cfg.get("provider") == "groq" and cfg.get("api_key"):
+        d = _post("https://api.groq.com/openai/v1/chat/completions", {"Authorization": "Bearer " + cfg["api_key"]},
+                  {"model": cfg.get("groq_model", "llama-3.3-70b-versatile"), "temperature": 0.5,
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]})
+        out = d["choices"][0]["message"]["content"]
+    elif cfg.get("provider") == "gemini" and cfg.get("api_key"):
         d = _post("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
                   {"x-goog-api-key": cfg["api_key"]},
                   {"system_instruction": {"parts": [{"text": system}]},
@@ -362,7 +403,7 @@ class Api:
 
     def state(self):
         a = self._app
-        return {"version": VERSION, "live": a.live.enabled, "langue": a.cfg.get("langue", "fr"), "lt": STATE["lt"], "lt_ms": STATE["lt_ms"],
+        return {"version": VERSION, "provider": a.cfg.get("provider"), "live": a.live.enabled, "langue": a.cfg.get("langue", "fr"), "lt": STATE["lt"], "lt_ms": STATE["lt_ms"],
                 "ia": STATE["ia"], "history": a.history[-30:][::-1], "count": a.count, "update": a.update_available,
                 "busy": a.busy_msg}
 
@@ -397,7 +438,7 @@ class Api:
     def correct(self, text):
         t = time.time()
         try:
-            return {"text": correct(text, self._app.cfg), "ms": int((time.time() - t) * 1000)}
+            return {"text": ai_correct(text, "Plume", "zone d'ecriture", self._app.cfg), "ms": int((time.time() - t) * 1000)}
         except Exception as e:
             return {"error": str(e)[:200]}
 
@@ -435,7 +476,8 @@ class App:
         self.update_available = None
         self.busy_msg = ""
         self.busy = False
-        self.live = live.LiveCorrector(lambda: self.cfg, self.on_live_fix)
+        self.live = live.LiveCorrector(lambda: self.cfg, self.on_live_fix,
+                                       lambda t, a, ti: ai_correct(t, a, ti, self.cfg))
         self.live.enabled = self.cfg.get("live", True)
         threading.Thread(target=start_local_engines, daemon=True).start()
         b = {"correct": self.cfg["hotkey_correct"], "rephrase": self.cfg["hotkey_rephrase"],
@@ -514,7 +556,7 @@ class App:
             if not text or not text.strip():
                 return
             self.busy_msg = "Reformulation..." if mode == "rephrase" else "Correction..."
-            out = rephrase(text, self.cfg) if mode == "rephrase" else correct(text, self.cfg)
+            out = rephrase(text, self.cfg) if mode == "rephrase" else ai_correct(text, *self.live._context(), self.cfg)
             if out.strip() != text.strip():
                 clip_set(out)
                 time.sleep(0.05)
