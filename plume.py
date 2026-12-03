@@ -15,7 +15,7 @@ import webbrowser
 
 import live
 
-VERSION = "3.2.3"
+VERSION = "4.0.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
@@ -37,6 +37,8 @@ DEFAULT_CFG = {
     "hotkey_rephrase": "ctrl+alt+J",
     "hotkey_toggle": "ctrl+alt+L",
     "hotkey_settings": "ctrl+alt+P",
+    "hotkey_undo": "ctrl+alt+Z",
+    "ai_delay": 1.2,
     "ton": ("Professionnel mais direct et chaleureux, phrases courtes, vouvoiement avec les clients, "
             "tutoiement si le texte d'origine tutoie. Pas de formules pompeuses."),
     "exemples": "",
@@ -478,10 +480,12 @@ class App:
         self.busy = False
         self.live = live.LiveCorrector(lambda: self.cfg, self.on_live_fix,
                                        lambda t, a, ti: ai_correct(t, a, ti, self.cfg))
+        self.live.ai_ready = lambda c: c.get("provider") in ("groq", "gemini") and bool(c.get("api_key"))
         self.live.enabled = self.cfg.get("live", True)
         threading.Thread(target=start_local_engines, daemon=True).start()
         b = {"correct": self.cfg["hotkey_correct"], "rephrase": self.cfg["hotkey_rephrase"],
-             "toggle": self.cfg["hotkey_toggle"], "settings": self.cfg["hotkey_settings"]}
+             "toggle": self.cfg["hotkey_toggle"], "settings": self.cfg["hotkey_settings"],
+             "undo": self.cfg.get("hotkey_undo", "ctrl+alt+Z")}
         self.hk = Hotkeys(b, self.on_hotkey, self.live)
         self.hk.start()
         if self.cfg.get("autostart", True):
@@ -538,6 +542,8 @@ class App:
     def on_hotkey(self, name):
         if name == "toggle":
             self.toggle_live()
+        elif name == "undo":
+            threading.Thread(target=lambda: (wait_modifiers_released(), self.live.undo()), daemon=True).start()
         elif name == "settings":
             self.show()
         elif not self.busy:
