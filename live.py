@@ -16,6 +16,18 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x100, 0x104
 LLKHF_INJECTED = 0x10
+MARK = 0x504C554D  # 'PLUM' : signe nos propres frappes pour les ignorer
+LOG = os.path.join(os.environ.get("APPDATA", "."), "PlumeIA", "live.log")
+
+
+def log(msg):
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > 200_000:
+            os.replace(LOG, LOG + ".1")
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
 LRESULT = ctypes.c_ssize_t
 
 
@@ -51,7 +63,7 @@ def _send(events):
     arr = (INPUT * len(events))()
     for i, (vk, scan, flags) in enumerate(events):
         arr[i].type = 1
-        arr[i].u.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
+        arr[i].u.ki = KEYBDINPUT(vk, scan, flags, 0, MARK)
     user32.SendInput(len(events), arr, ctypes.sizeof(INPUT))
 
 
@@ -147,8 +159,12 @@ class LiveCorrector:
         threading.Thread(target=self._worker, daemon=True).start()
 
     def install(self):  # a appeler depuis un thread avec boucle de messages
-        self.hk = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb, None, 0)
-        self.hm = user32.SetWindowsHookExW(WH_MOUSE_LL, self._ms, None, 0)
+        kernel32.GetModuleHandleW.restype = wt.HMODULE
+        mod = kernel32.GetModuleHandleW(None)
+        self.hk = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb, mod, 0)
+        self.hm = user32.SetWindowsHookExW(WH_MOUSE_LL, self._ms, mod, 0)
+        log(f"hooks installes clavier={bool(self.hk)} souris={bool(self.hm)} err={ctypes.get_last_error()}")
+        self.keys_seen = 0
 
     def reset(self):
         with self.lock:
@@ -177,13 +193,14 @@ class LiveCorrector:
         try:
             if code == 0 and wp in (WM_KEYDOWN, WM_SYSKEYDOWN):
                 k = ctypes.cast(lp, ctypes.POINTER(KBD)).contents
-                if not (k.flags & LLKHF_INJECTED):
+                if k.dwExtraInfo != MARK:
                     self._handle(k.vkCode, k.scanCode)
         except Exception:
             pass
         return user32.CallNextHookEx(None, code, wp, lp)
 
     def _handle(self, vk, scan):
+        self.keys_seen = getattr(self, "keys_seen", 0) + 1
         fg = user32.GetForegroundWindow()
         if fg != self.hwnd:
             self.hwnd = fg
@@ -215,8 +232,12 @@ class LiveCorrector:
             self.buf = (self.buf + s)[-600:]
 
     def _worker(self):
+        last_hb, last_seen = 0, -1
         while True:
             time.sleep(0.15)
+            if time.time() - last_hb > 20 and getattr(self, "keys_seen", 0) != last_seen:
+                last_hb, last_seen = time.time(), getattr(self, "keys_seen", 0)
+                log(f"touches recues={last_seen} buf={len(self.buf)} actif={self.enabled}")
             cfg = self.get_cfg()
             if not (self.enabled and cfg.get("live", True)):
                 continue
@@ -226,7 +247,9 @@ class LiveCorrector:
                 continue
             try:
                 app, title = self._context()
+                log(f"verif app={app} len={len(buf)} fin={buf[-12:]!r}")
                 if self._excluded(cfg):
+                    log("  appli exclue")
                     with self.lock:
                         if self.gen == gen:
                             self.buf = ""
@@ -235,10 +258,13 @@ class LiveCorrector:
                     fixed = self.corrector(buf, app, title)
                 else:
                     fixed = lt_correct(buf, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
-            except Exception:
+            except Exception as e:
+                log(f"  erreur correction : {e}")
                 continue
+            log(f"  resultat {'identique' if fixed == buf else 'corrige'}")
             with self.lock:
                 if self.gen != gen:
+                    log("  abandon : frappe pendant la correction")
                     continue  # l'utilisateur a retape entre-temps
                 if fixed == buf:
                     self.buf = buf  # rien a faire ; on garde pour le contexte
