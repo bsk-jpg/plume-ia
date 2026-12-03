@@ -15,7 +15,7 @@ import webbrowser
 
 import live
 
-VERSION = "3.2.2"
+VERSION = "3.2.3"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))

@@ -88,7 +88,7 @@ def send_text(s):
 LT_URL = "http://127.0.0.1:8081/v2/check"
 KEEP_TYPES = {"misspelling", "grammar", "uncategorized", "typographical", "duplication", "inconsistency"}
 SKIP_RULES = {"FRENCH_WHITESPACE", "WHITESPACE_RULE", "UPPERCASE_SENTENCE_START", "FR_SPELLING_RULE_CAPS",
-              "APOS_TYP", "IL_FAUT", "FRENCH_WORD_REPEAT_RULE", "TIRET", "ESPACE_ENTRE_VIRGULE"}
+              "APOS_TYP", "IL_FAUT", "POINT", "P_V_PAS", "BARBARISME_TU", "SUR_ACCENT", "VIRG_NON_TROUVEE", "FRENCH_WORD_REPEAT_RULE", "TIRET", "ESPACE_ENTRE_VIRGULE"}
 
 
 def lt_check(text, lang="fr", timeout=8):
@@ -104,6 +104,13 @@ def best_replacement(bad, cands):
     """Suggestion qui garde le plus du debut tape (ex. 'les document' -> 'les documents', pas 'le document')."""
     if bad.islower():
         cands = [c for c in cands if not c.isupper()] or cands
+    # refuser les suggestions qui inventent une apostrophe / un tiret / un mot (l'encre, distend-ce)
+    seps = lambda s: sum(s.count(ch) for ch in "'’- ")
+    letters = lambda s: sum(ch.isalpha() for ch in s)
+    sure = [c for c in cands if seps(c) <= seps(bad) and letters(c) >= letters(bad) - 1]
+    if not sure:
+        return None
+    cands = sure
     bw = bad.lower().split()
 
     def pref(c):
@@ -132,7 +139,10 @@ def lt_correct(text, lang="fr", ignore=()):
         if m["rule"].get("issueType") == "misspelling" and bad[:1].isupper() and o > 0 and text[o - 2:o - 1] not in ".!?":
             continue  # nom propre probable
         out.append(text[last:o])
-        out.append(best_replacement(bad, [r["value"] for r in m["replacements"][:4]]))
+        rep = best_replacement(bad, [r["value"] for r in m["replacements"][:4]])
+        if rep is None:
+            continue
+        out.append(rep)
         last = o + l
     out.append(text[last:])
     return "".join(out)
