@@ -19,4 +19,4 @@ Config : `%APPDATA%\PlumeIA\config.json` (la cle reste sur le PC).
 
 ## Mises a jour
 Au demarrage, l'appli verifie la derniere release GitHub et propose de s'installer.
-Publier une version : changer `VERSION` dans `plume.py`, puis `git tag vX.Y.Z && git push --tags` -> GitHub Actions compile l'exe et cree la release.
+Publier une version : changer `VERSION` dans `plume.py`, puis `./publier.sh X.Y.Z "notes"` (compile l exe et cree la release).
