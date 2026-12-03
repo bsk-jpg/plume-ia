@@ -21,14 +21,14 @@ import urllib.error
 import webbrowser
 from tkinter import ttk, messagebox
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
 CFG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "PlumeIA")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 
 DEFAULT_CFG = {
-    "provider": "gemini",           # gemini | anthropic | openai
+    "provider": "claude_compte",    # claude_compte | gemini | anthropic | openai
     "api_key": "",
     "model": "",                    # vide = modele par defaut du fournisseur
     "hotkey_correct": "ctrl+alt+K",
@@ -42,6 +42,7 @@ DEFAULT_CFG = {
 }
 
 DEFAULT_MODELS = {
+    "claude_compte": "haiku",
     "gemini": "gemini-2.5-flash",
     "anthropic": "claude-haiku-4-5",
     "openai": "gpt-4o-mini",
@@ -81,6 +82,49 @@ def build_prompt(mode, text, cfg):
     return common + "\n\n" + task, text
 
 # ---------------------------------------------------------------- IA
+NOWIN = 0x08000000
+
+
+def claude_exe():
+    import shutil
+    for c in (shutil.which("claude"), os.path.expanduser(r"~\.local\bin\claude.exe")):
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def claude_status():
+    exe = claude_exe()
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=20,
+                             creationflags=NOWIN, encoding="utf-8").stdout
+        return json.loads(out)
+    except Exception:
+        return {}
+
+
+def claude_login():
+    exe = claude_exe()
+    if not exe:
+        webbrowser.open("https://claude.com/download")
+        return
+    subprocess.Popen(["cmd", "/k", exe, "auth", "login"], creationflags=0x00000010)  # nouvelle console
+
+
+def ask_claude_account(system, user, model):
+    exe = claude_exe()
+    if not exe:
+        raise RuntimeError("Claude Code n'est pas installe sur ce PC.")
+    r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--output-format", "text"],
+                       input=user, capture_output=True, text=True, encoding="utf-8", timeout=120,
+                       creationflags=NOWIN, cwd=CFG_DIR)
+    out = (r.stdout or "").strip()
+    if r.returncode != 0 or not out or "authenticate" in out.lower() or "/login" in out:
+        raise RuntimeError("Compte Claude non connecte : Parametres > Se connecter. " + (out or r.stderr)[:120])
+    return out
+
 
 def _post(url, headers, body, timeout=60):
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
@@ -98,6 +142,9 @@ def ask_ai(mode, text, cfg):
     prov = cfg.get("provider", "gemini")
     key = cfg.get("api_key", "").strip()
     model = cfg.get("model", "").strip() or DEFAULT_MODELS[prov]
+    if prov == "claude_compte":
+        os.makedirs(CFG_DIR, exist_ok=True)
+        return ask_claude_account(system, user, model) + text[len(text.rstrip()):]
     if not key:
         raise RuntimeError("Aucune cle API : ouvre les parametres (Ctrl+Alt+P).")
     if prov == "gemini":
@@ -381,7 +428,7 @@ class App:
             except Exception:
                 pass
         self.root.after(100, self.poll)
-        if not self.cfg.get("api_key"):
+        if self.cfg.get("provider") != "claude_compte" and not self.cfg.get("api_key"):
             self.root.after(300, self.open_settings)
         else:
             self.toast(f"Plume IA actif — {self.cfg['hotkey_correct']} corriger, {self.cfg['hotkey_rephrase']} reformuler")
@@ -501,9 +548,21 @@ class App:
             r += 1
 
         prov = tk.StringVar(value=c["provider"])
-        row("Fournisseur IA", ttk.Combobox(f, textvariable=prov, values=["gemini", "anthropic", "openai"], state="readonly"))
+        row("Fournisseur IA", ttk.Combobox(f, textvariable=prov, values=["claude_compte", "gemini", "anthropic", "openai"], state="readonly"))
+        st = ttk.Label(f, text="Compte Claude : verification...")
+        def refresh():
+            s = claude_status()
+            txt = ("Claude Code absent" if s is None else
+                   f"Connecte ({s.get('email') or s.get('authMethod')})" if s.get("loggedIn") else "Non connecte")
+            self.q.put(("call", lambda: st.winfo_exists() and st.config(text="Compte Claude : " + txt)))
+        threading.Thread(target=refresh, daemon=True).start()
+        bx = ttk.Frame(f)
+        st.pack(in_=bx, side="left")
+        ttk.Button(bx, text="Se connecter", command=claude_login).pack(in_=bx, side="left", padx=8)
+        ttk.Button(bx, text="Actualiser", command=lambda: threading.Thread(target=refresh, daemon=True).start()).pack(in_=bx, side="left")
+        row("", bx)
         keyv = tk.StringVar(value=c["api_key"])
-        row("Cle API", ttk.Entry(f, textvariable=keyv, show="•", width=60))
+        row("Cle API (autres fournisseurs)", ttk.Entry(f, textvariable=keyv, show="•", width=60))
         lk = ttk.Label(f, text="Obtenir une cle Gemini gratuite : aistudio.google.com/apikey", foreground="#2563eb", cursor="hand2")
         lk.bind("<Button-1>", lambda e: webbrowser.open("https://aistudio.google.com/apikey"))
         row("", lk)

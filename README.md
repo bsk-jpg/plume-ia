@@ -12,7 +12,7 @@ Rien de selectionne = tout le champ est pris. `Ctrl+Z` annule.
 
 ## Installation
 1. Telecharger `PlumeIA.exe` dans [Releases](../../releases/latest) et le placer par ex. dans `%LOCALAPPDATA%\PlumeIA\`.
-2. Le lancer : les parametres s'ouvrent, coller une cle API (Gemini gratuite : https://aistudio.google.com/apikey, ou Anthropic / OpenAI), cliquer *Tester la cle* puis *Enregistrer*.
+2. Le lancer : les parametres s'ouvrent, coller se connecter avec son compte Claude (bouton *Se connecter*) ou une cle API (Gemini gratuite : https://aistudio.google.com/apikey, ou Anthropic / OpenAI), cliquer *Tester la cle* puis *Enregistrer*.
 3. Remplir *Mon ton* et coller 3-5 de tes messages en exemples.
 
 Config : `%APPDATA%\PlumeIA\config.json` (la cle reste sur le PC).
