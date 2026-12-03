@@ -1,102 +1,50 @@
-"""Plume IA - corrige / reformule le texte selectionne dans n'importe quelle appli Windows.
-
-Raccourcis (par defaut) :
-  Ctrl+Alt+K  -> corriger (orthographe, grammaire, ponctuation) sans changer le style
-  Ctrl+Alt+J  -> reformuler avec ton ton
-  Ctrl+Alt+P  -> ouvrir les parametres
-Si rien n'est selectionne, tout le champ courant est pris (Ctrl+A).
-"""
+"""Plume IA - correcteur / reformulateur en temps reel pour tout Windows.
+Fenetre principale (pywebview) + icone de notification + correction en direct (live.py)."""
 import ctypes
 import ctypes.wintypes as wt
+import glob
 import json
 import os
-import queue
 import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
-import urllib.request
 import urllib.error
+import urllib.request
 import webbrowser
-from tkinter import ttk, messagebox
 
 import live
 
-MOTEURS = os.path.join(os.environ.get("LOCALAPPDATA", ""), "PlumeIA", "moteurs")
-
-
-def install_lt():
-    """1er lancement : telecharge Java portable + LanguageTool (~300 Mo) dans %LOCALAPPDATA%\\PlumeIA\\moteurs."""
-    import zipfile
-    os.makedirs(MOTEURS, exist_ok=True)
-    for name, url in (("jre", "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"),
-                      ("lt", "https://languagetool.org/download/LanguageTool-stable.zip")):
-        z = os.path.join(MOTEURS, name + ".zip")
-        req = urllib.request.Request(url, headers={"User-Agent": "PlumeIA"})
-        with urllib.request.urlopen(req, timeout=600) as r, open(z, "wb") as f:
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-        with zipfile.ZipFile(z) as zf:
-            zf.extractall(os.path.join(MOTEURS, name))
-        os.remove(z)
-
-
-def start_local_engines():
-    """Lance LanguageTool (correction) et Ollama (reformulation) en local, invisibles."""
-    import glob
-    try:
-        urllib.request.urlopen("http://127.0.0.1:8081/v2/languages", timeout=1)
-    except Exception:
-        if not glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")):
-            install_lt()
-        java = (glob.glob(os.path.join(MOTEURS, "jre", "*", "bin", "javaw.exe")) or [None])[0]
-        jar = (glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")) or [None])[0]
-        if java and jar:
-            subprocess.Popen([java, "-Xmx700m", "-cp", jar, "org.languagetool.server.HTTPServer",
-                              "--port", "8081"], cwd=os.path.dirname(jar), creationflags=0x08000000)
-    try:
-        urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1)
-    except Exception:
-        exe = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
-        if os.path.exists(exe):
-            subprocess.Popen([exe, "serve"], creationflags=0x08000000)
-
-VERSION = "2.0.1"
+VERSION = "3.0.0"
 REPO = "bsk-jpg/plume-ia"
 APP = "Plume IA"
-CFG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "PlumeIA")
+LOCAL = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
+CFG_DIR = os.path.join(os.environ.get("APPDATA", LOCAL), "PlumeIA")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
+MOTEURS = os.path.join(LOCAL, "PlumeIA", "moteurs")
+NOWIN = 0x08000000
 
 DEFAULT_CFG = {
-    "provider": "local",            # local (gratuit, sur le PC) | claude_compte | gemini | anthropic | openai
-    "live": True,                   # correction en direct pendant la frappe
-    "live_delay": 0.9,
+    "provider": "local",          # local | gemini
+    "api_key": "",
+    "ollama_model": "qwen2.5:3b",
+    "live": True,
+    "live_delay": 0.7,
     "langue": "fr",
     "mots_ignores": [],
     "apps_exclues": ["keepass.exe", "1password.exe", "bitwarden.exe", "windowsterminal.exe", "cmd.exe", "powershell.exe"],
-    "ollama_model": "qwen2.5:3b",
-    "api_key": "",
-    "model": "",                    # vide = modele par defaut du fournisseur
     "hotkey_correct": "ctrl+alt+K",
     "hotkey_rephrase": "ctrl+alt+J",
+    "hotkey_toggle": "ctrl+alt+L",
     "hotkey_settings": "ctrl+alt+P",
     "ton": ("Professionnel mais direct et chaleureux, phrases courtes, vouvoiement avec les clients, "
-            "tutoiement si le texte d'origine tutoie. Pas de formules pompeuses ni de style 'IA'."),
+            "tutoiement si le texte d'origine tutoie. Pas de formules pompeuses."),
     "exemples": "",
     "autostart": True,
     "check_updates": True,
+    "cfg_version": 3,
 }
 
-DEFAULT_MODELS = {
-    "local": "",
-    "claude_compte": "haiku",
-    "gemini": "gemini-2.5-flash",
-    "anthropic": "claude-haiku-4-5",
-    "openai": "gpt-4o-mini",
-}
-
-# ---------------------------------------------------------------- config
 
 def load_cfg():
     cfg = dict(DEFAULT_CFG)
@@ -105,8 +53,8 @@ def load_cfg():
             cfg.update(json.load(f))
     except Exception:
         pass
-    if cfg.get("cfg_version", 0) < 2:  # v2 : moteur local gratuit par defaut
-        cfg["provider"], cfg["cfg_version"], cfg["live"] = "local", 2, True
+    if cfg.get("cfg_version", 0) < 3:
+        cfg.update(provider="local", live=True, live_delay=0.7, cfg_version=3)
     return cfg
 
 
@@ -115,65 +63,81 @@ def save_cfg(cfg):
     with open(CFG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
 
-# ---------------------------------------------------------------- prompts
-
-def build_prompt(mode, text, cfg):
-    common = ("Tu es un outil d'ecriture integre au clavier. Reponds UNIQUEMENT avec le texte final, "
-              "sans guillemets, sans commentaire, sans introduction. Garde la meme langue que le texte, "
-              "les retours a la ligne, les noms propres, chiffres, liens et emojis.")
-    if mode == "correct":
-        task = ("Corrige l'orthographe, la grammaire, les accords, la conjugaison, la ponctuation et la typographie. "
-                "Ne change NI le style, NI le vocabulaire, NI l'ordre des idees. Si le texte est deja correct, renvoie-le tel quel.")
-    else:
-        task = ("Reformule ce texte pour qu'il soit clair, fluide et bien ecrit, en corrigeant toutes les fautes, "
-                "en gardant exactement le sens et a peu pres la meme longueur. Ton a respecter : " + cfg.get("ton", ""))
-        if cfg.get("exemples", "").strip():
-            task += "\n\nExemples de messages ecrits par l'utilisateur (imite ce style) :\n" + cfg["exemples"].strip()
-    return common + "\n\n" + task, text
-
-# ---------------------------------------------------------------- IA
-NOWIN = 0x08000000
+# ------------------------------------------------------------------ moteurs locaux
 
 
-def claude_exe():
-    import shutil
-    for c in (shutil.which("claude"), os.path.expanduser(r"~\.local\bin\claude.exe")):
-        if c and os.path.exists(c):
-            return c
-    return None
+def install_lt():
+    import zipfile
+    os.makedirs(MOTEURS, exist_ok=True)
+    for name, url in (("jre", "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"),
+                      ("lt", "https://languagetool.org/download/LanguageTool-stable.zip")):
+        z = os.path.join(MOTEURS, name + ".zip")
+        req = urllib.request.Request(url, headers={"User-Agent": "PlumeIA"})
+        with urllib.request.urlopen(req, timeout=900) as r, open(z, "wb") as f:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(os.path.join(MOTEURS, name))
+        os.remove(z)
 
 
-def claude_status():
-    exe = claude_exe()
-    if not exe:
-        return None
+def _up(url):
     try:
-        out = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=20,
-                             creationflags=NOWIN, encoding="utf-8").stdout
-        return json.loads(out)
+        urllib.request.urlopen(url, timeout=1)
+        return True
     except Exception:
-        return {}
+        return False
 
 
-def claude_login():
-    exe = claude_exe()
-    if not exe:
-        webbrowser.open("https://claude.com/download")
-        return
-    subprocess.Popen(["cmd", "/k", exe, "auth", "login"], creationflags=0x00000010)  # nouvelle console
+STATE = {"lt": "demarrage", "ia": "demarrage", "lt_ms": None}
 
 
-def ask_claude_account(system, user, model):
-    exe = claude_exe()
-    if not exe:
-        raise RuntimeError("Claude Code n'est pas installe sur ce PC.")
-    r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--output-format", "text"],
-                       input=user, capture_output=True, text=True, encoding="utf-8", timeout=120,
-                       creationflags=NOWIN, cwd=CFG_DIR)
-    out = (r.stdout or "").strip()
-    if r.returncode != 0 or not out or "authenticate" in out.lower() or "/login" in out:
-        raise RuntimeError("Compte Claude non connecte : Parametres > Se connecter. " + (out or r.stderr)[:120])
-    return out
+def start_local_engines():
+    try:
+        if not _up("http://127.0.0.1:8081/v2/languages"):
+            if not glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")):
+                STATE["lt"] = "telechargement (300 Mo, une seule fois)"
+                install_lt()
+            java = (glob.glob(os.path.join(MOTEURS, "jre", "*", "bin", "javaw.exe")) or [None])[0]
+            jar = (glob.glob(os.path.join(MOTEURS, "lt", "*", "languagetool-server.jar")) or [None])[0]
+            props = os.path.join(MOTEURS, "lt.properties")
+            with open(props, "w") as f:  # cache des pipelines : 1,5 s -> 0,06 s par verification
+                f.write("pipelineCaching=true\nmaxPipelinePoolSize=20\npipelineExpireTimeInSeconds=36000\ncacheSize=1000\n")
+            subprocess.Popen([java, "-Xmx1g", "-cp", jar, "org.languagetool.server.HTTPServer", "--port", "8081",
+                              "--config", props], cwd=os.path.dirname(jar), creationflags=NOWIN)
+            for _ in range(120):
+                if _up("http://127.0.0.1:8081/v2/languages"):
+                    break
+                time.sleep(1)
+        STATE["lt"] = "prechauffage"
+        for _ in range(3):
+            try:
+                live.lt_check("Je vous envoie les document.", "fr", timeout=90)
+                break
+            except Exception:
+                time.sleep(2)
+        t = time.time()
+        live.lt_check("tu a bien vus.", "fr")
+        STATE["lt_ms"] = int((time.time() - t) * 1000)
+        STATE["lt"] = "pret"
+    except Exception as e:
+        STATE["lt"] = "erreur : " + str(e)[:80]
+    # Ollama (reformulation)
+    try:
+        if not _up("http://127.0.0.1:11434/api/tags"):
+            exe = os.path.join(LOCAL, "Programs", "Ollama", "ollama.exe")
+            if os.path.exists(exe):
+                subprocess.Popen([exe, "serve"], creationflags=NOWIN)
+                time.sleep(3)
+        STATE["ia"] = "chargement"
+        _post("http://127.0.0.1:11434/api/generate", {},
+              {"model": load_cfg()["ollama_model"], "prompt": "ok", "stream": False, "keep_alive": "2h",
+               "options": {"num_predict": 1}}, timeout=180)
+        STATE["ia"] = "pret"
+    except Exception:
+        STATE["ia"] = "indisponible"
+
+# ------------------------------------------------------------------ IA
 
 
 def _post(url, headers, body, timeout=60):
@@ -183,59 +147,45 @@ def _post(url, headers, body, timeout=60):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError(f"Erreur API {e.code} : {detail}")
+        raise RuntimeError(f"Erreur {e.code} : {e.read().decode('utf-8', 'replace')[:200]}")
 
 
-def ask_ai(mode, text, cfg):
-    system, user = build_prompt(mode, text, cfg)
-    prov = cfg.get("provider", "gemini")
-    key = cfg.get("api_key", "").strip()
-    model = cfg.get("model", "").strip() or DEFAULT_MODELS[prov]
-    if prov == "local":
-        if mode == "correct":
-            return live.lt_correct(text, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
-        d = _post("http://127.0.0.1:11434/api/chat", {},
-                  {"model": cfg.get("ollama_model", "qwen2.5:3b"), "stream": False,
-                   "options": {"temperature": 0.4},
-                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}, timeout=120)
-        out = d["message"]["content"].strip()
-        try:
-            out = live.lt_correct(out, cfg.get("langue", "fr"))  # filet : l'IA locale laisse passer des fautes
-        except Exception:
-            pass
-        return out + text[len(text.rstrip()):]
-    if prov == "claude_compte":
-        os.makedirs(CFG_DIR, exist_ok=True)
-        return ask_claude_account(system, user, model) + text[len(text.rstrip()):]
-    if not key:
-        raise RuntimeError("Aucune cle API : ouvre les parametres (Ctrl+Alt+P).")
-    if prov == "gemini":
-        d = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                  {"x-goog-api-key": key},
+def rephrase_prompt(cfg):
+    p = ("Tu reecris le texte de l'utilisateur. Reponds UNIQUEMENT avec le texte reecrit, sans guillemets ni commentaire. "
+         "Garde la meme langue, le meme sens exact, a peu pres la meme longueur, les noms propres et chiffres. "
+         "Corrige toutes les fautes. Ton a respecter : " + cfg.get("ton", ""))
+    if cfg.get("exemples", "").strip():
+        p += "\nExemples de messages de l'utilisateur (imite ce style) :\n" + cfg["exemples"].strip()
+    return p
+
+
+def correct(text, cfg):
+    return live.lt_correct(text, cfg.get("langue", "fr"), {w.lower() for w in cfg.get("mots_ignores", [])})
+
+
+def rephrase(text, cfg):
+    system = rephrase_prompt(cfg)
+    if cfg.get("provider") == "gemini" and cfg.get("api_key"):
+        d = _post("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+                  {"x-goog-api-key": cfg["api_key"]},
                   {"system_instruction": {"parts": [{"text": system}]},
-                   "contents": [{"role": "user", "parts": [{"text": user}]}],
-                   "generationConfig": {"temperature": 0.2 if mode == "correct" else 0.6,
-                                        "thinkingConfig": {"thinkingBudget": 0}}})
+                   "contents": [{"role": "user", "parts": [{"text": text}]}],
+                   "generationConfig": {"temperature": 0.5}})
         out = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
-    elif prov == "anthropic":
-        d = _post("https://api.anthropic.com/v1/messages",
-                  {"x-api-key": key, "anthropic-version": "2023-06-01"},
-                  {"model": model, "max_tokens": 4000, "system": system,
-                   "messages": [{"role": "user", "content": user}]})
-        out = "".join(b.get("text", "") for b in d["content"])
     else:
-        d = _post("https://api.openai.com/v1/chat/completions",
-                  {"Authorization": "Bearer " + key},
-                  {"model": model, "messages": [{"role": "system", "content": system},
-                                                {"role": "user", "content": user}]})
-        out = d["choices"][0]["message"]["content"]
-    out = out.strip()
-    # conserver espace/retour final d'origine
-    trail = text[len(text.rstrip()):]
-    return out + trail
+        d = _post("http://127.0.0.1:11434/api/chat", {},
+                  {"model": cfg.get("ollama_model", "qwen2.5:3b"), "stream": False, "keep_alive": "2h",
+                   "options": {"temperature": 0.4},
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]}, timeout=120)
+        out = d["message"]["content"]
+    out = out.strip().strip('"«» ')
+    try:
+        out = correct(out, cfg)
+    except Exception:
+        pass
+    return out + text[len(text.rstrip()):]
 
-# ---------------------------------------------------------------- Windows : clavier / presse-papiers
+# ------------------------------------------------------------------ Windows : presse-papiers / clavier
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32.GetClipboardData.restype = wt.HANDLE
@@ -248,8 +198,6 @@ kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
 kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
 CF_UNICODETEXT = 13
 MOD = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
-VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN = 0x11, 0x12, 0x10, 0x5B, 0x5C
-KEYEVENTF_KEYUP = 0x2
 
 
 def _open_clip():
@@ -278,11 +226,9 @@ def clip_get():
 
 def clip_set(text):
     if not _open_clip():
-        return False
+        return
     try:
         user32.EmptyClipboard()
-        if text is None:
-            return True
         data = ctypes.create_unicode_buffer(text)
         size = ctypes.sizeof(data)
         h = kernel32.GlobalAlloc(0x0002, size)
@@ -290,17 +236,12 @@ def clip_set(text):
         ctypes.memmove(p, data, size)
         kernel32.GlobalUnlock(h)
         user32.SetClipboardData(CF_UNICODETEXT, h)
-        return True
     finally:
         user32.CloseClipboard()
 
 
-def clip_seq():
-    return user32.GetClipboardSequenceNumber()
-
-
 def key(vk, up=False):
-    user32.keybd_event(vk, 0, KEYEVENTF_KEYUP if up else 0, 0)
+    user32.keybd_event(vk, 0, 2 if up else 0, 0)
 
 
 def combo(*vks):
@@ -311,22 +252,20 @@ def combo(*vks):
         key(v, True)
 
 
-def wait_modifiers_released(timeout=2.0):
+def wait_modifiers_released():
     t = time.time()
-    while time.time() - t < timeout:
-        if not any(user32.GetAsyncKeyState(v) & 0x8000 for v in (VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN)):
+    while time.time() - t < 2:
+        if not any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x5B, 0x5C)):
             return
         time.sleep(0.02)
-    for v in (VK_CONTROL, VK_MENU, VK_SHIFT):
-        key(v, True)
 
 
 def copy_selection():
-    seq = clip_seq()
-    combo(VK_CONTROL, ord("C"))
+    seq = user32.GetClipboardSequenceNumber()
+    combo(0x11, ord("C"))
     for _ in range(25):
         time.sleep(0.02)
-        if clip_seq() != seq:
+        if user32.GetClipboardSequenceNumber() != seq:
             return clip_get()
     return None
 
@@ -341,82 +280,33 @@ def parse_hotkey(s):
             vk = ord(part.upper())
         elif part.startswith("f") and part[1:].isdigit():
             vk = 0x6F + int(part[1:])
-        elif part == "space":
-            vk = 0x20
-    return mods | 0x4000, vk  # MOD_NOREPEAT
+    return mods | 0x4000, vk
 
-# ---------------------------------------------------------------- traitement
-
-class Engine:
-    def __init__(self, app):
-        self.app = app
-        self.busy = False
-
-    def run(self, mode):
-        if self.busy:
-            return
-        self.busy = True
-        threading.Thread(target=self._run, args=(mode,), daemon=True).start()
-
-    def _run(self, mode):
-        try:
-            wait_modifiers_released()
-            old = clip_get()
-            text = copy_selection()
-            if not text or not text.strip():
-                combo(VK_CONTROL, ord("A"))
-                time.sleep(0.05)
-                text = copy_selection()
-            if not text or not text.strip():
-                self.app.toast("Rien a traiter : selectionne du texte.", error=True)
-                return
-            self.app.toast("Correction..." if mode == "correct" else "Reformulation...", sticky=True)
-            result = ask_ai(mode, text, self.app.cfg)
-            if result.strip() == text.strip():
-                self.app.toast("Deja correct ✔")
-            else:
-                clip_set(result)
-                time.sleep(0.05)
-                combo(VK_CONTROL, ord("V"))
-                time.sleep(0.25)
-                self.app.toast("Corrige ✔" if mode == "correct" else "Reformule ✔  (Ctrl+Z pour annuler)")
-            if old is not None:
-                time.sleep(0.2)
-                clip_set(old)
-        except Exception as e:
-            self.app.toast(str(e)[:180], error=True)
-        finally:
-            self.busy = False
-
-# ---------------------------------------------------------------- hotkeys (thread dedie)
 
 class Hotkeys(threading.Thread):
-    def __init__(self, bindings, on_fire, live_obj=None):
+    """Raccourcis globaux + hook clavier/souris du mode direct (meme thread = boucle de messages)."""
+
+    def __init__(self, bindings, on_fire, live_obj):
         super().__init__(daemon=True)
-        self.live = live_obj
-        self.bindings, self.on_fire, self.tid, self.failed = bindings, on_fire, None, []
+        self.bindings, self.on_fire, self.live, self.tid, self.failed = bindings, on_fire, live_obj, None, []
 
     def run(self):
         self.tid = kernel32.GetCurrentThreadId()
-        if self.live:
-            self.live.install()
+        self.live.install()
         names = list(self.bindings)
-        for i, name in enumerate(names, 1):
-            mods, vk = parse_hotkey(self.bindings[name])
+        for i, n in enumerate(names, 1):
+            mods, vk = parse_hotkey(self.bindings[n])
             if not vk or not user32.RegisterHotKey(None, i, mods, vk):
-                self.failed.append(self.bindings[name])
+                self.failed.append(self.bindings[n])
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312:  # WM_HOTKEY
+            if msg.message == 0x0312:
                 self.on_fire(names[msg.wParam - 1])
-        for i in range(1, len(names) + 1):
-            user32.UnregisterHotKey(None, i)
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
 
-    def stop(self):
-        if self.tid:
-            user32.PostThreadMessageW(self.tid, 0x0012, 0, 0)  # WM_QUIT
+# ------------------------------------------------------------------ demarrage auto / mises a jour
 
-# ---------------------------------------------------------------- demarrage auto / mise a jour
 
 def exe_path():
     return sys.executable if getattr(sys, "frozen", False) else None
@@ -427,7 +317,7 @@ def set_autostart(on):
     k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
     try:
         if on and exe_path():
-            winreg.SetValueEx(k, "PlumeIA", 0, winreg.REG_SZ, f'"{exe_path()}"')
+            winreg.SetValueEx(k, "PlumeIA", 0, winreg.REG_SZ, f'"{exe_path()}" --tray')
         elif not on:
             try:
                 winreg.DeleteValue(k, "PlumeIA")
@@ -441,265 +331,234 @@ def vtuple(v):
     return tuple(int(x) for x in v.lstrip("v").split(".") if x.isdigit())
 
 
-def check_update(app, manual=False):
-    try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
-                                     headers={"User-Agent": "PlumeIA"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            rel = json.loads(r.read())
-        latest = rel["tag_name"]
-        if vtuple(latest) <= vtuple(VERSION):
-            if manual:
-                app.toast(f"Plume IA est a jour (v{VERSION})")
-            return
-        asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
-        if not asset or not exe_path():
-            app.toast(f"Nouvelle version {latest} disponible sur GitHub")
-            return
-        app.root.after(0, lambda: app.ask_install(latest, asset["browser_download_url"]))
-    except Exception as e:
-        if manual:
-            app.toast("Verification impossible : " + str(e)[:120], error=True)
+def latest_release():
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"User-Agent": "PlumeIA"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rel = json.loads(r.read())
+    asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+    return rel["tag_name"], asset["browser_download_url"] if asset else None
 
 
 def install_update(url):
     cur = exe_path()
     new = cur + ".new"
     req = urllib.request.Request(url, headers={"User-Agent": "PlumeIA"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(new, "wb") as f:
+    with urllib.request.urlopen(req, timeout=300) as r, open(new, "wb") as f:
         f.write(r.read())
     bat = os.path.join(CFG_DIR, "maj.cmd")
     with open(bat, "w", encoding="utf-8") as f:
         f.write(f'@echo off\r\nping 127.0.0.1 -n 3 >nul\r\nmove /y "{new}" "{cur}" >nul\r\nstart "" "{cur}"\r\ndel "%~f0"\r\n')
-    subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000)
+    subprocess.Popen(["cmd", "/c", bat], creationflags=NOWIN)
     os._exit(0)
 
-# ---------------------------------------------------------------- interface
+# ------------------------------------------------------------------ application
+
+
+class Api:
+    """Fonctions appelees depuis la fenetre (JavaScript -> Python)."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def state(self):
+        a = self._app
+        return {"version": VERSION, "live": a.live.enabled, "lt": STATE["lt"], "lt_ms": STATE["lt_ms"],
+                "ia": STATE["ia"], "history": a.history[-30:][::-1], "count": a.count, "update": a.update_available,
+                "busy": a.busy_msg}
+
+    def get_cfg(self):
+        c = dict(self._app.cfg)
+        c["api_key"] = "••••" if c.get("api_key") else ""
+        return c
+
+    def save_cfg(self, new):
+        c = self._app.cfg
+        if new.get("api_key") == "••••":
+            new.pop("api_key")
+        if "live_delay" in new:
+            new["live_delay"] = float(new["live_delay"])
+        c.update(new)
+        save_cfg(c)
+        try:
+            set_autostart(c.get("autostart", True))
+        except Exception:
+            pass
+        return True
+
+    def toggle_live(self):
+        self._app.toggle_live()
+        return self._app.live.enabled
+
+    def correct(self, text):
+        t = time.time()
+        try:
+            return {"text": correct(text, self._app.cfg), "ms": int((time.time() - t) * 1000)}
+        except Exception as e:
+            return {"error": str(e)[:200]}
+
+    def rephrase(self, text):
+        t = time.time()
+        try:
+            return {"text": rephrase(text, self._app.cfg), "ms": int((time.time() - t) * 1000)}
+        except Exception as e:
+            return {"error": str(e)[:200]}
+
+    def copy(self, text):
+        clip_set(text)
+        return True
+
+    def install_update(self):
+        _, url = latest_release()
+        if url and exe_path():
+            threading.Thread(target=install_update, args=(url,), daemon=True).start()
+            return True
+        webbrowser.open(f"https://github.com/{REPO}/releases/latest")
+        return False
+
+    def open_github(self):
+        webbrowser.open(f"https://github.com/{REPO}")
+
+    def quit(self):
+        self._app.quit()
+
 
 class App:
-    def __init__(self):
+    def __init__(self, start_hidden):
         self.cfg = load_cfg()
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.q = queue.Queue()
-        self.engine = Engine(self)
+        save_cfg(self.cfg)
+        self.history, self.count = [], 0
+        self.update_available = None
+        self.busy_msg = ""
+        self.busy = False
+        self.live = live.LiveCorrector(lambda: self.cfg, self.on_live_fix)
+        self.live.enabled = self.cfg.get("live", True)
         threading.Thread(target=start_local_engines, daemon=True).start()
-        self.live = live.LiveCorrector(lambda: self.cfg, lambda m: self.toast(m))
-        self.hk = None
-        self.toast_win = None
-        self.start_hotkeys()
-        self.tray = None
-        self.start_tray()
-        if self.cfg.get("autostart"):
+        b = {"correct": self.cfg["hotkey_correct"], "rephrase": self.cfg["hotkey_rephrase"],
+             "toggle": self.cfg["hotkey_toggle"], "settings": self.cfg["hotkey_settings"]}
+        self.hk = Hotkeys(b, self.on_hotkey, self.live)
+        self.hk.start()
+        if self.cfg.get("autostart", True):
             try:
                 set_autostart(True)
             except Exception:
                 pass
-        self.root.after(100, self.poll)
-        if self.cfg.get("provider") not in ("local", "claude_compte") and not self.cfg.get("api_key"):
-            self.root.after(300, self.open_settings)
-        else:
-            self.toast("Plume IA actif — correction en direct pendant la frappe (Ctrl+Alt+L pause), Ctrl+Alt+J reformuler")
-        if self.cfg.get("check_updates"):
-            threading.Thread(target=check_update, args=(self,), daemon=True).start()
+        if self.cfg.get("check_updates", True):
+            threading.Thread(target=self.check_update, daemon=True).start()
+        self.start_tray()
+        import webview
+        self.webview = webview
+        html = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui.html")
+        self.win = webview.create_window(APP, html, js_api=Api(self), width=1040, height=720, min_size=(860, 600),
+                                         hidden=start_hidden, background_color="#FFFFFF")
+        self.win.events.closing += self.on_closing
 
-    # -- hotkeys
-    def start_hotkeys(self):
-        if self.hk:
-            self.hk.stop()
-            time.sleep(0.1)
-        b = {"correct": self.cfg["hotkey_correct"], "rephrase": self.cfg["hotkey_rephrase"],
-             "settings": self.cfg["hotkey_settings"], "toggle": self.cfg.get("hotkey_toggle", "ctrl+alt+L")}
-        self.hk = Hotkeys(b, lambda n: self.q.put(("hk", n)), self.live)
-        self.hk.start()
-        time.sleep(0.15)
-        if self.hk.failed:
-            self.toast("Raccourci deja pris par une autre appli : " + ", ".join(self.hk.failed), error=True)
-
-    def poll(self):
+    def check_update(self):
         try:
-            while True:
-                kind, val = self.q.get_nowait()
-                if kind == "hk":
-                    if val == "settings":
-                        self.open_settings()
-                    elif val == "toggle":
-                        self.toggle_live()
-                    else:
-                        self.engine.run(val)
-                elif kind == "toast":
-                    self._show_toast(*val)
-                elif kind == "call":
-                    val()
-        except queue.Empty:
+            tag, url = latest_release()
+            if vtuple(tag) > vtuple(VERSION):
+                self.update_available = tag
+        except Exception:
             pass
-        self.root.after(50, self.poll)
+
+    def on_closing(self):
+        # fermer la fenetre = la cacher ; Plume continue de corriger en arriere-plan
+        if getattr(self, "_quitting", False):
+            return True
+        self.win.hide()
+        return False
+
+    def show(self):
+        self.win.show()
+        self.win.restore()
+
+    def quit(self):
+        self._quitting = True
+        try:
+            self.tray.stop()
+        except Exception:
+            pass
+        os._exit(0)
 
     def toggle_live(self):
         self.live.enabled = not self.live.enabled
-        self.toast("Correction en direct : " + ("ACTIVEE" if self.live.enabled else "en pause"))
+        self.cfg["live"] = self.live.enabled
+        save_cfg(self.cfg)
 
-    # -- toast
-    def toast(self, msg, error=False, sticky=False):
-        self.q.put(("toast", (msg, error, sticky)))
+    def on_live_fix(self, before, after):
+        self.count += 1
+        self.history.append({"t": time.strftime("%H:%M"), "avant": before[-160:], "apres": after[-160:], "mode": "direct"})
 
-    def _show_toast(self, msg, error, sticky):
-        if self.toast_win:
-            try:
-                self.toast_win.destroy()
-            except Exception:
-                pass
-        w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.attributes("-alpha", 0.95)
-        bg = "#7f1d1d" if error else "#111827"
-        tk.Label(w, text=msg, bg=bg, fg="white", font=("Segoe UI", 10), padx=14, pady=8,
-                 wraplength=420, justify="left").pack()
-        w.update_idletasks()
-        pt = wt.POINT()
-        user32.GetCursorPos(ctypes.byref(pt))
-        x = min(pt.x + 16, self.root.winfo_screenwidth() - w.winfo_width() - 10)
-        y = min(pt.y + 20, self.root.winfo_screenheight() - w.winfo_height() - 50)
-        w.geometry(f"+{x}+{y}")
-        self.toast_win = w
-        if not sticky:
-            w.after(4500 if error else 1800, lambda: w.destroy() if w.winfo_exists() else None)
+    def on_hotkey(self, name):
+        if name == "toggle":
+            self.toggle_live()
+        elif name == "settings":
+            self.show()
+        elif not self.busy:
+            threading.Thread(target=self.run_selection, args=(name,), daemon=True).start()
 
-    # -- tray
-    def start_tray(self):
+    def run_selection(self, mode):
+        self.busy = True
         try:
-            import pystray
-            from PIL import Image, ImageDraw
-        except ImportError:
-            return
+            wait_modifiers_released()
+            old = clip_get()
+            text = copy_selection()
+            if not text or not text.strip():
+                combo(0x11, ord("A"))
+                time.sleep(0.05)
+                text = copy_selection()
+            if not text or not text.strip():
+                return
+            self.busy_msg = "Reformulation..." if mode == "rephrase" else "Correction..."
+            out = rephrase(text, self.cfg) if mode == "rephrase" else correct(text, self.cfg)
+            if out.strip() != text.strip():
+                clip_set(out)
+                time.sleep(0.05)
+                combo(0x11, ord("V"))
+                time.sleep(0.25)
+                self.count += 1
+                self.history.append({"t": time.strftime("%H:%M"), "avant": text[-160:], "apres": out[-160:],
+                                     "mode": "reformulation" if mode == "rephrase" else "selection"})
+            if old is not None:
+                time.sleep(0.2)
+                clip_set(old)
+        except Exception as e:
+            self.history.append({"t": time.strftime("%H:%M"), "avant": "", "apres": "Erreur : " + str(e)[:120], "mode": "erreur"})
+        finally:
+            self.busy, self.busy_msg = False, ""
+
+    def start_tray(self):
+        import pystray
+        from PIL import Image, ImageDraw
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle((2, 2, 62, 62), 14, fill=(17, 24, 39))
+        d.rounded_rectangle((2, 2, 62, 62), 14, fill=(24, 24, 27))
         d.polygon([(44, 10), (54, 20), (26, 48), (14, 52), (18, 40)], fill=(255, 255, 255))
-        d.line([(14, 52), (24, 42)], fill=(17, 24, 39), width=3)
-        call = lambda f: (lambda *a: self.q.put(("call", f)))
         menu = pystray.Menu(
-            pystray.MenuItem(f"{APP} v{VERSION}", None, enabled=False),
-            pystray.MenuItem("Correction en direct (Ctrl+Alt+L)", call(self.toggle_live),
-                             checked=lambda i: self.live.enabled),
-            pystray.MenuItem("Parametres", call(self.open_settings), default=True),
-            pystray.MenuItem("Verifier les mises a jour",
-                             lambda *a: threading.Thread(target=check_update, args=(self, True), daemon=True).start()),
-            pystray.MenuItem("Page GitHub", lambda *a: webbrowser.open(f"https://github.com/{REPO}")),
-            pystray.MenuItem("Quitter", call(self.quit)),
+            pystray.MenuItem("Ouvrir Plume IA", lambda *a: self.show(), default=True),
+            pystray.MenuItem("Correction en direct", lambda *a: self.toggle_live(), checked=lambda i: self.live.enabled),
+            pystray.MenuItem("Quitter", lambda *a: self.quit()),
         )
         self.tray = pystray.Icon("PlumeIA", img, APP, menu)
         self.tray.run_detached()
 
-    def quit(self):
-        if self.tray:
-            self.tray.stop()
-        if self.hk:
-            self.hk.stop()
-        self.root.destroy()
-        os._exit(0)
-
-    def ask_install(self, latest, url):
-        if messagebox.askyesno(APP, f"Nouvelle version {latest} disponible (actuelle v{VERSION}).\nInstaller maintenant ?"):
-            threading.Thread(target=install_update, args=(url,), daemon=True).start()
-
-    # -- parametres
-    def open_settings(self):
-        if getattr(self, "sw", None) and self.sw.winfo_exists():
-            self.sw.lift()
-            return
-        c = self.cfg
-        w = self.sw = tk.Toplevel(self.root)
-        w.title(f"{APP} — Parametres (v{VERSION})")
-        w.attributes("-topmost", True)
-        f = ttk.Frame(w, padding=14)
-        f.pack(fill="both", expand=True)
-        r = 0
-
-        def row(label, widget):
-            nonlocal r
-            ttk.Label(f, text=label).grid(row=r, column=0, sticky="nw", pady=4, padx=(0, 10))
-            widget.grid(row=r, column=1, sticky="we", pady=4)
-            r += 1
-
-        prov = tk.StringVar(value=c["provider"])
-        row("Fournisseur IA", ttk.Combobox(f, textvariable=prov, values=["local", "claude_compte", "gemini", "anthropic", "openai"], state="readonly"))
-        st = ttk.Label(f, text="Compte Claude : verification...")
-        def refresh():
-            s = claude_status()
-            txt = ("Claude Code absent" if s is None else
-                   f"Connecte ({s.get('email') or s.get('authMethod')})" if s.get("loggedIn") else "Non connecte")
-            self.q.put(("call", lambda: st.winfo_exists() and st.config(text="Compte Claude : " + txt)))
-        threading.Thread(target=refresh, daemon=True).start()
-        bx = ttk.Frame(f)
-        st.pack(in_=bx, side="left")
-        ttk.Button(bx, text="Se connecter", command=claude_login).pack(in_=bx, side="left", padx=8)
-        ttk.Button(bx, text="Actualiser", command=lambda: threading.Thread(target=refresh, daemon=True).start()).pack(in_=bx, side="left")
-        row("", bx)
-        keyv = tk.StringVar(value=c["api_key"])
-        row("Cle API (autres fournisseurs)", ttk.Entry(f, textvariable=keyv, show="•", width=60))
-        lk = ttk.Label(f, text="Obtenir une cle Gemini gratuite : aistudio.google.com/apikey", foreground="#2563eb", cursor="hand2")
-        lk.bind("<Button-1>", lambda e: webbrowser.open("https://aistudio.google.com/apikey"))
-        row("", lk)
-        model = tk.StringVar(value=c["model"])
-        row("Modele (vide = defaut)", ttk.Entry(f, textvariable=model))
-        hc, hr, hs = (tk.StringVar(value=c[k]) for k in ("hotkey_correct", "hotkey_rephrase", "hotkey_settings"))
-        row("Raccourci corriger", ttk.Entry(f, textvariable=hc))
-        row("Raccourci reformuler", ttk.Entry(f, textvariable=hr))
-        row("Raccourci parametres", ttk.Entry(f, textvariable=hs))
-        ton = tk.Text(f, height=4, width=60, wrap="word", font=("Segoe UI", 9))
-        ton.insert("1.0", c["ton"])
-        row("Mon ton", ton)
-        ex = tk.Text(f, height=7, width=60, wrap="word", font=("Segoe UI", 9))
-        ex.insert("1.0", c["exemples"])
-        row("Exemples de mes messages\n(colle 3-5 messages\nque tu as ecrits)", ex)
-        auto = tk.BooleanVar(value=c["autostart"])
-        row("", ttk.Checkbutton(f, text="Lancer au demarrage de Windows", variable=auto))
-        upd = tk.BooleanVar(value=c["check_updates"])
-        row("", ttk.Checkbutton(f, text="Verifier les mises a jour au demarrage", variable=upd))
-        f.columnconfigure(1, weight=1)
-
-        def save():
-            c.update(provider=prov.get(), api_key=keyv.get().strip(), model=model.get().strip(),
-                     hotkey_correct=hc.get().strip(), hotkey_rephrase=hr.get().strip(),
-                     hotkey_settings=hs.get().strip(), ton=ton.get("1.0", "end").strip(),
-                     exemples=ex.get("1.0", "end").strip(), autostart=auto.get(), check_updates=upd.get())
-            save_cfg(c)
-            try:
-                set_autostart(c["autostart"])
-            except Exception:
-                pass
-            self.start_hotkeys()
-            w.destroy()
-            self.toast("Parametres enregistres ✔")
-
-        def test():
-            try:
-                c2 = dict(c, provider=prov.get(), api_key=keyv.get().strip(), model=model.get().strip())
-                out = ask_ai("correct", "bonjour, je vous envoie les document que vous m'avez demander hier", c2)
-                messagebox.showinfo(APP, "Connexion OK.\n\nTest : " + out, parent=w)
-            except Exception as e:
-                messagebox.showerror(APP, str(e), parent=w)
-
-        b = ttk.Frame(f)
-        b.grid(row=r, column=1, sticky="e", pady=(10, 0))
-        ttk.Button(b, text="Tester la cle", command=test).pack(side="left", padx=4)
-        ttk.Button(b, text="Enregistrer", command=save).pack(side="left", padx=4)
-
-    def mainloop(self):
-        self.root.mainloop()
+    def run(self):
+        self.webview.start(gui="edgechromium", private_mode=False,
+                           storage_path=os.path.join(CFG_DIR, "webview"))
 
 
-def single_instance():
-    kernel32.CreateMutexW(None, False, "PlumeIA_single_instance")
-    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+def bring_existing_to_front():
+    h = user32.FindWindowW(None, APP)
+    if h:
+        user32.ShowWindow(h, 9)
+        user32.SetForegroundWindow(h)
 
 
 if __name__ == "__main__":
     if "--version" in sys.argv:
         print(VERSION)
         sys.exit(0)
-    if not single_instance():
+    kernel32.CreateMutexW(None, False, "PlumeIA_single_instance")
+    if ctypes.get_last_error() == 183:
+        bring_existing_to_front()
         sys.exit(0)
-    App().mainloop()
+    App(start_hidden="--tray" in sys.argv).run()

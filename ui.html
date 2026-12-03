@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Plume IA</title>
+<style>
+  :root{--bg:#fff;--side:#f7f7f8;--line:#e6e6e9;--txt:#18181b;--mut:#71717a;--acc:#2563eb;--ok:#16a34a;--warn:#d97706;--err:#dc2626}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--txt);background:var(--bg)}
+  .app{display:grid;grid-template-columns:220px 1fr;height:100%}
+  aside{background:var(--side);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:4px}
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;font-weight:600;font-size:15px}
+  .logo{width:28px;height:28px;border-radius:7px;background:#18181b;display:grid;place-items:center}
+  nav button{all:unset;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer;color:#3f3f46}
+  nav button:hover{background:#ececef}
+  nav button.on{background:#fff;box-shadow:0 0 0 1px var(--line);color:var(--txt);font-weight:600}
+  .side-foot{margin-top:auto;font-size:12px;color:var(--mut);padding:8px}
+  main{overflow:auto;padding:28px 36px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--mut);margin:0 0 22px}
+  .card{border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:16px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .big{font-size:16px;font-weight:600}
+  .switch{position:relative;width:46px;height:26px;border-radius:13px;background:#d4d4d8;cursor:pointer;transition:.15s;flex:none}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px #0003}
+  .switch.on{background:var(--acc)}
+  .switch.on::after{left:23px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .stat .k{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .stat .v{font-size:22px;font-weight:600;margin-top:4px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+  .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;align-items:center}
+  kbd{font:12px "Cascadia Mono",Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 7px;background:#fafafa;white-space:nowrap}
+  textarea,input[type=text],input[type=password],input[type=number]{width:100%;font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 12px;outline:none;background:#fff}
+  textarea:focus,input:focus{border-color:var(--acc);box-shadow:0 0 0 3px #2563eb22}
+  textarea{resize:vertical;min-height:170px}
+  .btns{display:flex;gap:8px;margin-top:10px;align-items:center}
+  .btn{all:unset;padding:8px 14px;border-radius:7px;border:1px solid var(--line);cursor:pointer;font-weight:500}
+  .btn:hover{background:#f4f4f5}
+  .btn.pri{background:var(--txt);color:#fff;border-color:var(--txt)}
+  .btn.pri:hover{background:#000}
+  .meta{color:var(--mut);font-size:12px;margin-left:auto}
+  .hist{display:flex;flex-direction:column}
+  .h{padding:12px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:54px 1fr;gap:12px}
+  .h:first-child{border-top:0}
+  .h .t{color:var(--mut);font-size:12px}
+  .h del{color:var(--err);text-decoration:line-through;text-decoration-color:#dc262688}
+  .h ins{color:var(--ok);text-decoration:none;font-weight:500}
+  .tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px}
+  label.f{display:block;font-weight:600;margin:14px 0 6px}
+  .hint{color:var(--mut);font-size:12px;margin-top:4px}
+  .empty{color:var(--mut);padding:8px 0}
+  .banner{background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 16px;margin-bottom:16px;display:none}
+  section{display:none}section.on{display:block}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="logo"><svg width="16" height="16" viewBox="0 0 64 64"><path fill="#fff" d="M44 10 54 20 26 48 14 52 18 40Z"/></svg></div>Plume IA</div>
+    <nav>
+      <button data-p="accueil" class="on">Accueil</button>
+      <button data-p="ecrire">Zone d'écriture</button>
+      <button data-p="historique">Historique</button>
+      <button data-p="reglages">Réglages</button>
+    </nav>
+    <div class="side-foot" id="ver"></div>
+  </aside>
+  <main>
+    <div class="banner" id="maj"><b>Nouvelle version <span id="majv"></span> disponible.</b> <button class="btn" style="margin-left:10px" onclick="pywebview.api.install_update()">Installer</button></div>
+
+    <section id="accueil" class="on">
+      <h1>Accueil</h1>
+      <p class="sub">Plume corrige ce que tu tapes, dans toutes tes applis, dès que tu fais une courte pause.</p>
+      <div class="card row">
+        <div><div class="big" id="liveTitle">Correction en direct</div><div class="hint" id="liveSub"></div></div>
+        <div class="switch" id="sw"></div>
+      </div>
+      <div class="grid3">
+        <div class="card stat"><div class="k">Correcteur</div><div class="v" id="lt">—</div><div class="hint" id="ltms"></div></div>
+        <div class="card stat"><div class="k">IA de reformulation</div><div class="v" id="ia">—</div><div class="hint">Tourne sur ton PC, gratuit</div></div>
+        <div class="card stat"><div class="k">Corrections (session)</div><div class="v" id="cnt">0</div><div class="hint" id="busy">&nbsp;</div></div>
+      </div>
+      <div class="card">
+        <div class="big" style="margin-bottom:12px">Raccourcis</div>
+        <div class="keys">
+          <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>J</kbd></span><span>Reformuler le texte sélectionné avec ton ton</span>
+          <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>K</kbd></span><span>Corriger le texte sélectionné (ou tout le champ)</span>
+          <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>L</kbd></span><span>Mettre en pause / relancer la correction en direct</span>
+          <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>P</kbd></span><span>Ouvrir cette fenêtre</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="big" style="margin-bottom:6px">Dernières corrections</div>
+        <div class="hist" id="hist1"></div>
+      </div>
+    </section>
+
+    <section id="ecrire">
+      <h1>Zone d'écriture</h1>
+      <p class="sub">Écris ou colle un texte ici, corrige-le ou reformule-le, puis copie-le.</p>
+      <textarea id="txt" placeholder="Tape ton message..."></textarea>
+      <div class="btns">
+        <button class="btn" onclick="act('correct')">Corriger</button>
+        <button class="btn pri" onclick="act('rephrase')">Reformuler avec mon ton</button>
+        <button class="btn" onclick="copyTxt()">Copier</button>
+        <span class="meta" id="actmeta"></span>
+      </div>
+    </section>
+
+    <section id="historique">
+      <h1>Historique</h1>
+      <p class="sub">Les 30 dernières corrections de la session. Rien n'est envoyé sur Internet.</p>
+      <div class="card"><div class="hist" id="hist2"></div></div>
+    </section>
+
+    <section id="reglages">
+      <h1>Réglages</h1>
+      <p class="sub">Enregistrés sur ce PC uniquement.</p>
+      <div class="card">
+        <label class="f">Mon ton</label>
+        <textarea id="ton" style="min-height:80px"></textarea>
+        <label class="f">Exemples de mes messages</label>
+        <textarea id="exemples" style="min-height:120px" placeholder="Colle 3 à 5 messages que tu as écrits : l'IA imitera ton style."></textarea>
+        <label class="f">Délai avant correction en direct (secondes)</label>
+        <input type="number" id="live_delay" step="0.1" min="0.3" max="3" style="width:120px">
+        <div class="hint">Plus court = plus réactif. 0,7 s recommandé.</div>
+        <label class="f">Mots à ne jamais corriger</label>
+        <input type="text" id="mots_ignores" placeholder="Exaco, Pennylane, Claris...">
+        <label class="f">Applis exclues (nom du programme)</label>
+        <input type="text" id="apps_exclues">
+        <label class="f">IA en ligne pour reformuler (optionnel, plus rapide)</label>
+        <input type="password" id="api_key" placeholder="Clé Gemini (laisser vide = IA locale gratuite)">
+        <div class="hint">Vide = tout reste sur ton PC. Avec une clé Gemini, la reformulation passe en moins d'une seconde, mais le texte part chez Google.</div>
+        <label class="f" style="font-weight:400"><input type="checkbox" id="autostart"> Lancer Plume au démarrage de Windows</label>
+        <div class="btns"><button class="btn pri" onclick="saveCfg()">Enregistrer</button><span class="meta" id="savemeta"></span></div>
+      </div>
+      <div class="card row"><div>Version <span id="ver2"></span> · <a href="#" onclick="pywebview.api.open_github();return false">GitHub</a></div><button class="btn" onclick="pywebview.api.quit()">Quitter Plume</button></div>
+    </section>
+  </main>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.p));
+});
+const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function diff(a,b){
+  const A=a.split(/(\s+)/),B=b.split(/(\s+)/);let i=0;
+  while(i<A.length&&i<B.length&&A[i]===B[i])i++;
+  let ja=A.length-1,jb=B.length-1;
+  while(ja>=i&&jb>=i&&A[ja]===B[jb]){ja--;jb--}
+  return esc(A.slice(0,i).join(''))+(ja>=i?'<del>'+esc(A.slice(i,ja+1).join(''))+'</del> ':'')+
+         (jb>=i?'<ins>'+esc(B.slice(i,jb+1).join(''))+'</ins>':'')+esc(A.slice(ja+1).join(''));
+}
+function hist(el,h,n){
+  el.innerHTML=h.length?h.slice(0,n).map(x=>`<div class="h"><div class="t">${x.t}</div><div>${x.avant?diff(x.avant,x.apres):esc(x.apres)}<span class="tag">${x.mode}</span></div></div>`).join('')
+    :'<div class="empty">Aucune correction pour l\'instant. Tape un texte avec une faute dans n\'importe quelle appli.</div>';
+}
+const label=s=>s==='pret'?'<span class="dot" style="background:var(--ok)"></span>Prêt':
+  s.startsWith('erreur')||s.startsWith('indispo')?'<span class="dot" style="background:var(--err)"></span>'+esc(s):
+  '<span class="dot" style="background:var(--warn)"></span>'+esc(s.charAt(0).toUpperCase()+s.slice(1));
+async function refresh(){
+  const s=await pywebview.api.state();
+  $('ver').textContent='Version '+s.version;$('ver2').textContent=s.version;
+  $('sw').classList.toggle('on',s.live);
+  $('liveSub').textContent=s.live?'Active — corrige pendant que tu tapes':'En pause';
+  $('lt').innerHTML=label(s.lt);$('ia').innerHTML=label(s.ia);
+  $('ltms').textContent=s.lt_ms!=null?`Vérifie une phrase en ${s.lt_ms} ms`:'Hors ligne, gratuit';
+  $('cnt').textContent=s.count;$('busy').textContent=s.busy||'\u00a0';
+  hist($('hist1'),s.history,5);hist($('hist2'),s.history,30);
+  if(s.update){$('maj').style.display='block';$('majv').textContent=s.update}
+}
+$('sw').onclick=async()=>{await pywebview.api.toggle_live();refresh()};
+async function act(m){
+  const t=$('txt').value;if(!t.trim())return;
+  $('actmeta').textContent=m==='rephrase'?'Reformulation...':'Correction...';
+  const r=await pywebview.api[m](t);
+  if(r.error){$('actmeta').textContent=r.error;return}
+  $('txt').value=r.text;$('actmeta').textContent=`Fait en ${(r.ms/1000).toFixed(1)} s`;
+}
+async function copyTxt(){await pywebview.api.copy($('txt').value);$('actmeta').textContent='Copié'}
+async function loadCfg(){
+  const c=await pywebview.api.get_cfg();
+  $('ton').value=c.ton;$('exemples').value=c.exemples;$('live_delay').value=c.live_delay;
+  $('mots_ignores').value=(c.mots_ignores||[]).join(', ');$('apps_exclues').value=(c.apps_exclues||[]).join(', ');
+  $('api_key').value=c.api_key;$('autostart').checked=c.autostart;
+}
+async function saveCfg(){
+  const list=v=>v.split(',').map(x=>x.trim()).filter(Boolean);
+  const k=$('api_key').value.trim();
+  await pywebview.api.save_cfg({ton:$('ton').value,exemples:$('exemples').value,live_delay:$('live_delay').value,
+    mots_ignores:list($('mots_ignores').value),apps_exclues:list($('apps_exclues').value),
+    api_key:k,provider:k?'gemini':'local',autostart:$('autostart').checked});
+  $('savemeta').textContent='Enregistré';setTimeout(()=>$('savemeta').textContent='',2000);
+}
+window.addEventListener('pywebviewready',()=>{loadCfg();refresh();setInterval(refresh,1000)});
+</script>
+</body>
+</html>

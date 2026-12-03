@@ -79,9 +79,9 @@ SKIP_RULES = {"FRENCH_WHITESPACE", "WHITESPACE_RULE", "UPPERCASE_SENTENCE_START"
               "APOS_TYP", "IL_FAUT", "FRENCH_WORD_REPEAT_RULE", "TIRET", "ESPACE_ENTRE_VIRGULE"}
 
 
-def lt_check(text, lang="fr"):
+def lt_check(text, lang="fr", timeout=8):
     data = urllib.parse.urlencode({"text": text, "language": lang, "level": "default"}).encode()
-    with urllib.request.urlopen(urllib.request.Request(LT_URL, data=data), timeout=8) as r:
+    with urllib.request.urlopen(urllib.request.Request(LT_URL, data=data), timeout=timeout) as r:
         return json.loads(r.read())["matches"]
 
 
@@ -218,7 +218,7 @@ class LiveCorrector:
                 continue
             with self.lock:
                 buf, gen, idle = self.buf, self.gen, time.time() - self.last_key
-            if idle < cfg.get("live_delay", 0.9) or len(buf.strip()) < 3 or not buf or buf[-1] not in WORD_END:
+            if idle < cfg.get("live_delay", 0.7) or len(buf.strip()) < 3 or not buf or buf[-1] not in WORD_END:
                 continue
             try:
                 if self._excluded(cfg):
@@ -245,7 +245,7 @@ class LiveCorrector:
                 self.buf = fixed
                 self.gen += 1
                 self.last_key = time.time() + 3600
-            self.notify(_diff(buf, fixed))
+            self.notify(buf, fixed)
 
     def _excluded(self, cfg):
         pid = wt.DWORD()
